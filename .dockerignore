@@ -42,3 +42,4 @@ docker-compose*.yml
 
 # Node / frontend artifacts si alguien clona algo cerca (defensa por las dudas).
 node_modules/
+deploy
