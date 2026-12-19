@@ -21,7 +21,7 @@ Sistema de gestión para vendedores y cartones de bingo. API REST en Spring Boot
 | Staging | Railway (backend + Postgres + Keycloak dedicados) |
 | Producción | VPS Hetzner ARM64 (Cloudflare Tunnel + nginx-proxy) |
 | Frontend | Next.js 16 en Vercel (staging) / VPS (prod) — `cartones-app/cartones-app-web` |
-| CI / Seguridad | GitHub Actions (self-hosted runner ARM64) + CodeQL (`security-extended`) |
+| CI / Seguridad | GitHub Actions + CodeQL (`security-extended`) |
 
 ---
 
@@ -29,7 +29,7 @@ Sistema de gestión para vendedores y cartones de bingo. API REST en Spring Boot
 
 | Rama | Ambiente | Host | Despliegue |
 |------|----------|------|-----------|
-| `master` | Producción | VPS (`cartones.eliasg.uk`) | Push → workflow `deploy-vps.yml` → self-hosted runner ARM64 |
+| `master` | Producción | VPS (`cartones.eliasg.uk`) | Push → workflow `publicar-imagen.yml` → GHCR → repositorio de infraestructura |
 | `develop` | Staging | Railway (`backend-staging-de76.up.railway.app`) | Push → CI workflows verdes → Railway redeploya (`Wait for CI` activado) |
 | `next` | Integración (rama de trabajo) | — | Solo corre CI + CodeQL; features mergean acá primero, luego promueven a `develop` |
 | `feat/*`, `chore/*`, `fix/*` | Trabajo puntual | — | mergean a `next` vía PR |
@@ -229,38 +229,9 @@ Variables del servicio `backend` (referencias a otros servicios via `${{servicio
 | `KEYCLOAK_JWK_SET_URI` | `http://${{keycloak.RAILWAY_PRIVATE_DOMAIN}}:8080/realms/cartones/protocol/openid-connect/certs` (red privada Railway, sin pasar por edge) |
 | `SERVER_MAX_HTTP_REQUEST_HEADER_SIZE` | `32KB` — redundante: `application.yml` ya trae el default. Lo dejamos seteado en Railway porque sin él el Tomcat default de 8KB respondía 400 con JWT + cookies + propaganda de proxies. |
 
-### VPS (producción, configurado vía GitHub Variables + Secrets)
+### VPS (producción)
 
-El workflow `.github/workflows/deploy-vps.yml` (commit `6325806`) arma el `.env` del compose en cada deploy combinando **Variables del repo** + **GitHub Secrets** del usuario/password de la DB. Antes usábamos `spring.config.import=configtree:/run/secrets/`; ahora las credenciales van como env vars (`SPRING_DATASOURCE_USERNAME` / `_PASSWORD`) y los secretos en `/srv/cartones-secrets/` del host quedaron deprecated.
-
-Preflight del workflow (falla rápido si algo no está OK):
-
-- Verifica que el container `keycloak` esté `running` en el host.
-- Verifica que `/opt/cartones/storage` exista en el host y sea owner `1000:1000` (UID del JRE en la imagen). Sin esto los PDFs no se pueden escribir.
-
-Healthcheck post-deploy: `GET /actuator/health` con reintentos.
-
-GitHub `Settings → Secrets and variables → Actions` (Variables, no sensibles):
-
-| Variable | Ejemplo | Descripción |
-|----------|---------|-------------|
-| `FRONTEND_URL` | `https://rgq-cartones.eliasg.uk,https://rgq-web.vercel.app` | Lista de orígenes CORS (split por coma) |
-| `POSTGRES_DB` | `cartones_prod` | Nombre de la base de datos |
-| `HEALTH_URL` | `https://cartones.eliasg.uk/actuator/health` | (Opcional) smoke test público post-deploy |
-
-Credenciales de DB como GitHub Secrets del repo (no en el host): `POSTGRES_USER`, `POSTGRES_PASSWORD`. El workflow las inyecta como `SPRING_DATASOURCE_USERNAME` / `_PASSWORD` en el `.env` del compose.
-
-Variables que el workflow inyecta automáticamente con valores fijos para prod:
-
-| Variable | Valor en prod |
-|----------|--------------|
-| `APP_PROFILE` | `prod` |
-| `DB_DDL_AUTO` | `validate` (Flyway maneja el schema) |
-| `LOG_LEVEL` | `INFO` |
-| `SPRING_DATASOURCE_USERNAME` / `_PASSWORD` | Desde GitHub Secrets `POSTGRES_USER` / `POSTGRES_PASSWORD` |
-| `KEYCLOAK_ISSUER_URI` / `_JWK_SET_URI` | URL del Keycloak en el VPS (container `keycloak` en la network `proxy`) |
-
----
+Un push a `master` ejecuta `.github/workflows/publicar-imagen.yml`: compila la imagen para arm64, la sube a GHCR (`ghcr.io/cartones-app/cartones-app-api:sha-<commit>`) y avisa al repositorio de infraestructura, que la despliega en el servidor. El entorno de la app (variables y credenciales de la base) vive allá, como secret del entorno de producción: en este repositorio ya no se cargan variables de despliegue.
 
 ## Persistencia
 
@@ -367,18 +338,13 @@ mvn test -Dtest=NombreDeClase
 
 ### Producción — VPS (`master`)
 
-Push a `master` dispara `.github/workflows/deploy-vps.yml`:
+Push a `master` dispara `.github/workflows/publicar-imagen.yml`:
 
-1. Self-hosted runner en el VPS (`cartones-runner`, labels `[self-hosted, linux, arm64]`).
-2. Preflight: container `keycloak` running + `/opt/cartones/storage` owner `1000:1000`.
-3. Genera `.env` desde GitHub Variables + Secrets (DB user/password como env vars, no más `configtree`).
-4. `docker compose up -d --build` con BuildKit cache `--mount=type=cache,target=/root/.m2` (preserva `~/.m2` entre builds).
-5. Healthcheck contra `/actuator/health` con reintentos.
-6. (Opcional) Smoke test público vía `HEALTH_URL` (cubre toda la cadena Cloudflare → tunnel → nginx → backend).
-7. Prune de imágenes viejas.
+1. Compila la imagen para arm64 en un runner de GitHub y la sube a GHCR con la etiqueta `sha-<commit>`.
+2. Avisa al repositorio de infraestructura, que baja la imagen, la levanta, espera a que quede sana y, si algo falla, vuelve a la versión anterior.
 
-Topología en VPS: `Internet → Cloudflare (cartones.eliasg.uk) → cloudflared tunnel → nginx-proxy → cartones_backend:9001`.
-El backend joinea la network externa `proxy` (creada por `~/infra-claude/vps`) y no expone puertos al host. El bind mount `/opt/cartones/storage` (UID 1000) del host es donde la app persiste los PDFs.
+Topología en el servidor: `Internet → Cloudflare (cartones.eliasg.uk) → cloudflared tunnel → nginx-proxy → cartones_backend:9001`.
+El backend se une a la red externa `proxy` y no expone puertos al host. Los PDFs se guardan en una carpeta del servidor propiedad del UID 1000.
 
 ### Staging — Railway (`develop`)
 
@@ -391,7 +357,7 @@ El Dockerfile usa build multi-stage (Maven → Alpine JRE) con `-DskipTests` y `
 
 ### Integración continua (PRs y push a `next`/`develop`)
 
-- `.github/workflows/ci.yml`: corre `mvn spotless:check + verify` en `ubuntu-latest` GitHub-hosted (no carga el self-hosted).
+- `.github/workflows/ci.yml`: corre `mvn spotless:check + verify` en `ubuntu-latest`.
 - `.github/workflows/codeql.yml`: análisis estático Java con queries `security-extended`. PRs + pushes + cron lunes.
 
 Spotless con `ratchetFrom origin/next` solo verifica archivos cambiados desde la rama de integración (no toca código existente).

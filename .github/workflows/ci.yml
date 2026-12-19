@@ -1,11 +1,11 @@
 name: CI
 
 # Build verification + format check.
-# Corre en GitHub-hosted ubuntu-latest (gratis, no carga el self-hosted).
+# Corre en ubuntu-latest.
 # Triggers:
 #   - PRs hacia next/develop/master → build (R1)
 #   - Pushes a next/develop → verifica que el merge resultante compila (R8)
-# El push a master tiene su propio workflow (deploy-vps.yml).
+# El push a master tiene su propio workflow (publicar-imagen.yml).
 
 on:
   pull_request:

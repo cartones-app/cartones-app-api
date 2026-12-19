@@ -1,0 +1,52 @@
+name: Publicar imagen
+
+# Al llegar a master compila la imagen para el servidor (arm64) y la definición de despliegue (deploy/), las sube a GHCR
+# y avisa al repositorio de infraestructura, que las despliega. También se puede lanzar a mano.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-imagen
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    name: Publicar la imagen y avisar
+    runs-on: ubuntu-24.04-arm
+    if: github.ref == 'refs/heads/master'
+    environment: despliegue
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión de la imagen
+        id: v
+        run: echo "version=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: eliasss3990/ci-components/actions/docker/publicar@v1
+        with:
+          version: ${{ steps.v.outputs.version }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publicar la definición de despliegue
+        id: definicion
+        uses: eliasss3990/ci-components/actions/docker/publicar@v1
+        with:
+          imagen: ${{ github.repository_owner }}/cartones-api-despliegue
+          version: ${{ steps.v.outputs.version }}
+          contexto: deploy
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: eliasss3990/ci-components/actions/despliegue/avisar@v1
+        with:
+          repositorio: ${{ vars.REPOSITORIO_DESPLIEGUE }}
+          workflow: desplegar.yml
+          parametros: |
+            app=cartones-api
+            version=${{ steps.v.outputs.version }}
+            definicion=${{ steps.definicion.outputs.repositorio }}
+          token: ${{ secrets.TOKEN_DESPLIEGUE }}

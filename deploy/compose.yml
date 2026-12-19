@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: postgres_cartones_db
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER_FILE: /run/secrets/db_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - ${DATA_DIR:?}/postgres:/var/lib/postgresql/data
+    secrets: [db_user, db_password]
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$(cat /run/secrets/db_user) -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+  backend:
+    image: ghcr.io/cartones-app/cartones-app-api:${VERSION:?}
+    container_name: cartones_backend
+    restart: always
+    mem_limit: 768m
+    environment:
+      SERVER_PORT: 9001
+      SPRING_PROFILES_ACTIVE: ${APP_PROFILE}
+      APP_DDL_AUTO: ${DB_DDL_AUTO}
+      APP_SHOW_SQL: ${DB_SHOW_SQL}
+      APP_LOG_LEVEL: ${LOG_LEVEL}
+      APP_OPEN_IN_VIEW: ${OPEN_IN_VIEW}
+      APP_CORS_ORIGINS: ${FRONTEND_URL}
+      APP_STORAGE_DIRECTORY: /cartones/storage
+      APP_DB_SCHEMA: ${APP_DB_SCHEMA:-cartones}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
+      KEYCLOAK_ISSUER_URI: ${KEYCLOAK_ISSUER_URI}
+      KEYCLOAK_JWK_SET_URI: ${KEYCLOAK_JWK_SET_URI}
+      APP_PROCESO_ABANDONO_DIAS: ${APP_PROCESO_ABANDONO_DIAS:-30}
+      APP_RATE_LIMIT_UPLOAD_RPM: ${APP_RATE_LIMIT_UPLOAD_RPM:-10}
+      APP_RATE_LIMIT_COMPUTE_RPM: ${APP_RATE_LIMIT_COMPUTE_RPM:-30}
+    volumes:
+      - ${APP_DIR:?}/storage:/cartones/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [default, proxy]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9001/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    logging: { driver: json-file, options: { max-size: 20m, max-file: "10" } }
+
+secrets:
+  db_user: { file: "${SECRETS_DIR:?}/db_user.txt" }
+  db_password: { file: "${SECRETS_DIR:?}/db_password.txt" }
+
+networks:
+  default:
+  proxy: { external: true }

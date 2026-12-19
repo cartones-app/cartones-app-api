@@ -1,0 +1,36 @@
+name: CI despliegue
+
+# La definición de despliegue (deploy/): hooks, compose y su imagen.
+on:
+  pull_request:
+    branches: [next, develop, master]
+    paths: ["deploy/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-despliegue-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  despliegue:
+    name: Definición de despliegue
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: eliasss3990/ci-components/actions/shell/revisar@v1
+        with:
+          archivos: |
+            deploy/hooks/*.sh
+            deploy/tests/*.sh
+      - uses: eliasss3990/ci-components/actions/yaml/validar@v1
+        with:
+          archivos: deploy/compose.yml
+      - name: Validar el esquema del compose
+        run: docker compose -f deploy/compose.yml config --no-interpolate -q
+      - name: Probar los hooks
+        run: for prueba in deploy/tests/*.sh; do "$prueba"; done
+      - name: Construir la definición
+        run: docker build -q -t definicion deploy
