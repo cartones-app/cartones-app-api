@@ -7,8 +7,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER_FILE: /run/secrets/db_user
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
-    ports:
-      - "127.0.0.1:${PORT_DB}:5432"
+    # En VPS: sin "ports:" — el backend habla por la red interna del compose.
+    # Para dev local exponer descomentando.
+    # ports:
+    #   - "127.0.0.1:${PORT_DB}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     secrets:
@@ -38,7 +40,6 @@ services:
       SERVER_PORT: 9001
       SPRING_PROFILES_ACTIVE: ${APP_PROFILE}
 
-      # Variables inyectadas
       APP_DDL_AUTO: ${DB_DDL_AUTO}
       APP_SHOW_SQL: ${DB_SHOW_SQL}
       APP_LOG_LEVEL: ${LOG_LEVEL}
