@@ -59,7 +59,7 @@ services:
       # Credenciales por env vars (no `configtree:/run/secrets/`): los docker
       # secrets se montan 0400 root:root y el backend corre como UID 1000 no-root
       # → AccessDenied. El workflow genera estas vars desde
-      # /srv/cartones-secrets/db_*.txt en el VPS; en dev local, scripts/dev-up.sh
+      # el entorno de producción; en dev local, scripts/dev-up.sh
       # las exporta desde secrets_store/*.txt.
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}

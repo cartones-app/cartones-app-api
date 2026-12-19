@@ -25,6 +25,7 @@ Desktop.ini  # Windows
 # =================================================================
 # Ignorar el archivo de configuración real
 *.env
+!deploy/despliegue.env
 /.env.dev
 /.env.prod
 
